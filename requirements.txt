@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+pymupdf
+python-multipart
+groq
+chromadb
+rank-bm25
+sentence-transformers
+rapidocr-onnxruntime
+pillow
+pytest
+httpx

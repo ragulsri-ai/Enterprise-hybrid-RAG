@@ -1,0 +1,8 @@
+[
+  {
+    "question": "What is hybrid search?",
+    "expected_keywords": ["bm25", "vector", "rrf"],
+    "expected_source": "sample.pdf"
+  }
+]
+

@@ -1,0 +1,54 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.template
+
+# Python virtual environments and build artifacts
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+
+# Test, coverage, type-checking, and linting caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.pyre/
+.ruff_cache/
+
+# Application logs and local runtime files
+*.log
+logs/
+*.sqlite
+*.sqlite3
+
+# Locally uploaded source documents and generated retrieval indexes
+/data/raw_pdfs/*
+!/data/raw_pdfs/empty.pdf
+/data/storage/*
+!/data/storage/empty.txt
+/chroma_db/
+/faiss_index/
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
