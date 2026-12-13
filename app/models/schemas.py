@@ -20,6 +20,19 @@ class IngestResponse(BaseModel):
     message: str
 
 
+class BatchIngestResponse(BaseModel):
+    """Response returned when one or more PDFs are queued for background ingestion."""
+
+    queued_files: list[str]
+    message: str
+
+
+class IngestStatusResponse(BaseModel):
+    """Status of background PDF ingestion jobs."""
+
+    files: dict[str, dict]
+
+
 class QueryRequest(BaseModel):
     """Request body for asking a question against indexed documents."""
 

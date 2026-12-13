@@ -8,5 +8,7 @@ groq
 chromadb
 rank-bm25
 sentence-transformers
+rapidocr-onnxruntime
+pillow
 pytest
 httpx

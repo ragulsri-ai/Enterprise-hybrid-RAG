@@ -1,15 +1,64 @@
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
 
 from app.config import settings
 from app.ingestion.chunker import chunk_pages
 from app.ingestion.pdf_parser import extract_pages
-from app.models.schemas import IngestResponse, QueryRequest, QueryResponse
+from app.models.schemas import (
+    BatchIngestResponse,
+    IngestStatusResponse,
+    QueryRequest,
+    QueryResponse,
+)
 
 router = APIRouter()
 
 UPLOAD_DIR = Path("data/raw_pdfs")
+READ_CHUNK_BYTES = 1024 * 1024  # 1 MB per read to avoid loading huge PDFs into RAM
+
+
+def process_pdf_background(pdf_path: Path, filename: str, app_state) -> None:
+    """Extract, chunk, and index a PDF in the background."""
+    app_state.ingest_status[filename] = {
+        "status": "processing",
+        "pages": 0,
+        "chunks": 0,
+        "error": None,
+    }
+    try:
+        pages = extract_pages(pdf_path)
+        if not pages:
+            app_state.ingest_status[filename] = {
+                "status": "failed",
+                "pages": 0,
+                "chunks": 0,
+                "error": "No readable or OCR text found in PDF.",
+            }
+            return
+
+        chunks = chunk_pages(
+            pages=pages,
+            source_file=filename,
+            chunk_size=settings.chunk_size,
+            chunk_overlap=settings.chunk_overlap,
+        )
+        app_state.vector_store.add_chunks(chunks)
+        app_state.bm25_store.add_chunks(chunks)
+
+        app_state.ingest_status[filename] = {
+            "status": "completed",
+            "pages": len(pages),
+            "chunks": len(chunks),
+            "error": None,
+        }
+    except Exception as exc:
+        app_state.ingest_status[filename] = {
+            "status": "failed",
+            "pages": 0,
+            "chunks": 0,
+            "error": str(exc),
+        }
 
 
 @router.get("/health")
@@ -18,45 +67,59 @@ def health_check() -> dict[str, str]:
     return {"status": "ok", "model": settings.model_name}
 
 
-@router.post("/ingest", response_model=IngestResponse)
-async def ingest_pdf(
+@router.post("/ingest", response_model=BatchIngestResponse, status_code=202)
+async def ingest_pdfs(
     request: Request,
-    file: UploadFile = File(...),
-) -> IngestResponse:
-    """Upload a PDF, split it into chunks, and index it for hybrid search."""
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+    background_tasks: BackgroundTasks,
+    files: list[UploadFile] = File(...),
+) -> BatchIngestResponse:
+    """Upload one or more PDFs (including large/scanned ones) and index in the background."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Please upload at least one PDF file.")
+
+    for file in files:
+        if not file.filename or not file.filename.lower().endswith(".pdf"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Only PDF files are supported. Invalid file: {file.filename}",
+            )
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    safe_name = Path(file.filename).name
-    pdf_path = UPLOAD_DIR / safe_name
+    queued_files: list[str] = []
 
-    content = await file.read()
-    pdf_path.write_bytes(content)
+    for file in files:
+        safe_name = Path(file.filename).name
+        pdf_path = UPLOAD_DIR / safe_name
 
-    pages = extract_pages(pdf_path)
-    if not pages:
-        raise HTTPException(status_code=400, detail="No readable text found in PDF.")
+        # Stream file to disk in 1 MB chunks so huge PDFs don't fill RAM
+        with pdf_path.open("wb") as out_file:
+            while chunk := await file.read(READ_CHUNK_BYTES):
+                out_file.write(chunk)
 
-    chunks = chunk_pages(
-        pages=pages,
-        source_file=safe_name,
-        chunk_size=settings.chunk_size,
-        chunk_overlap=settings.chunk_overlap,
+        request.app.state.ingest_status[safe_name] = {
+            "status": "queued",
+            "pages": 0,
+            "chunks": 0,
+            "error": None,
+        }
+        background_tasks.add_task(
+            process_pdf_background,
+            pdf_path,
+            safe_name,
+            request.app.state,
+        )
+        queued_files.append(safe_name)
+
+    return BatchIngestResponse(
+        queued_files=queued_files,
+        message=f"Queued {len(queued_files)} PDF(s) for background ingestion.",
     )
 
-    vector_store = request.app.state.vector_store
-    bm25_store = request.app.state.bm25_store
 
-    vector_store.add_chunks(chunks)
-    bm25_store.add_chunks(chunks)
-
-    return IngestResponse(
-        filename=safe_name,
-        pages_processed=len(pages),
-        chunks_created=len(chunks),
-        message="PDF ingested and indexed successfully.",
-    )
+@router.get("/ingest/status", response_model=IngestStatusResponse)
+def get_ingest_status(request: Request) -> IngestStatusResponse:
+    """Check the progress of background PDF ingestion jobs."""
+    return IngestStatusResponse(files=request.app.state.ingest_status)
 
 
 @router.post("/query", response_model=QueryResponse)
@@ -80,4 +143,3 @@ def query_documents(
         answer=answer,
         sources=sources,
     )
-

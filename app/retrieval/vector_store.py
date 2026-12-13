@@ -30,28 +30,30 @@ class VectorStore:
         if self._embedder is None:
             self._embedder = SentenceTransformer(self.embedding_model)
 
-    def add_chunks(self, chunks: list[DocumentChunk]) -> int:
-        """Embed and upsert chunks into ChromaDB."""
+    def add_chunks(self, chunks: list[DocumentChunk], batch_size: int = 100) -> int:
+        """Embed and upsert chunks into ChromaDB in batches to keep memory low."""
         if not chunks:
             return 0
 
         self._ensure_ready()
-        texts = [chunk.text for chunk in chunks]
-        embeddings = self._embedder.encode(texts).tolist()
+        for start in range(0, len(chunks), batch_size):
+            batch = chunks[start : start + batch_size]
+            texts = [chunk.text for chunk in batch]
+            embeddings = self._embedder.encode(texts).tolist()
 
-        self._collection.upsert(
-            ids=[chunk.chunk_id for chunk in chunks],
-            documents=texts,
-            embeddings=embeddings,
-            metadatas=[
-                {
-                    "source_file": chunk.source_file,
-                    "page_number": chunk.page_number,
-                    "chunk_index": chunk.chunk_index,
-                }
-                for chunk in chunks
-            ],
-        )
+            self._collection.upsert(
+                ids=[chunk.chunk_id for chunk in batch],
+                documents=texts,
+                embeddings=embeddings,
+                metadatas=[
+                    {
+                        "source_file": chunk.source_file,
+                        "page_number": chunk.page_number,
+                        "chunk_index": chunk.chunk_index,
+                    }
+                    for chunk in batch
+                ],
+            )
         return len(chunks)
 
     def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:

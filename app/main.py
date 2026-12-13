@@ -32,6 +32,7 @@ def init_app_state(app: FastAPI) -> None:
         api_key=settings.llm_api_key,
         model_name=settings.model_name,
     )
+    app.state.ingest_status = {}
 
 
 @asynccontextmanager
